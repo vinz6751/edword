@@ -958,11 +958,14 @@ static void lines_span(DOC *d, GRECT *tp, LINE *l, long a, long b, long *sy, lon
     }
 }
 
-/* redraw only the lines that the edit changed; 0 if that can't be told */
-static int refresh_changed(DOC *d)
+/* redraw only the lines that the edit changed; 0 if that can't be told.
+ * When the change is within one line, the rectangle is narrowed to start
+ * at the edit's x position, so only the affected part of the line repaints. */
+static int refresh_changed(DOC *d, long from)
 {
     GRECT tb, tp, cp, r;
     long a = 0, eo, en, shift = d->len - old_len, sy = 0x7fffffffL, ey = -0x7fffffffL;
+    long sx = -1;
     if (old_n < 1 || !d->nlines) return 0;
     get_panes(d, &tb, &tp, &cp);
     if (!tp.g_h) return 1;
@@ -978,7 +981,17 @@ static int refresh_changed(DOC *d)
     if (sy < tp.g_y) sy = tp.g_y;
     if (ey > tp.g_y + tp.g_h) ey = tp.g_y + tp.g_h;
     if (ey <= sy) return 1;
-    r.g_x = tp.g_x; r.g_w = tp.g_w; r.g_y = (short)sy; r.g_h = (short)(ey - sy);
+    /* narrow horizontally when the edit is within the first changed line */
+    if (a == en && from >= 0 && from <= d->len) {
+        long li = doc_find_line(d, from);
+        if (li == a && li < d->nlines) {
+            long x0 = doc_x_of(d, li, from);
+            sx = scr_x(d, &tp, x0) - 1;
+        }
+    }
+    r.g_x = sx >= tp.g_x ? (short)sx : tp.g_x;
+    r.g_w = (short)(tp.g_x + tp.g_w - r.g_x);
+    r.g_y = (short)sy; r.g_h = (short)(ey - sy);
     redraw_area(d, &r);
     return 1;
 }
@@ -1020,7 +1033,7 @@ static void edited(DOC *d, long from, int typing)
     d->selobj = -1;
     if (d->view != VIEW_DOC) d->codes_stale = 1;
     if (ensure_visible(d) || d->npages != oldpages) refresh_text(d);
-    else if (!refresh_changed(d)) {
+    else if (!refresh_changed(d, from)) {
         li = doc_find_line(d, from);
         refresh_from(d, li > 0 ? li - 1 : 0);
     }
